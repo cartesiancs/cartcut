@@ -22,6 +22,8 @@ import { app } from "electron";
 import axios from "axios";
 import Store from "electron-store";
 import { ffmpegConfig } from "../lib/ffmpeg";
+import { LOCKDOWN_REFUSAL, isLockdown } from "../lib/lockdown";
+import { blockedInLockdown } from "../lib/lockdownPolicy";
 import {
   isNativeSpeechAvailable,
   nativeSpeechUnavailableReason,
@@ -337,6 +339,47 @@ export async function appleSpeechLocales(): Promise<SpeechLocales> {
 }
 
 /**
+ * In Lockdown Mode the sidecar may only use a model already on this Mac.
+ *
+ * Given a language it lacks, the sidecar downloads the model from Apple
+ * (`Transcribe.swift#installAssetsIfNeeded`), from a process no Electron
+ * session sees, so this is the only place that download can be stopped.
+ * Matched exactly against the installed list: the sidecar resolves `en` by
+ * equivalence, and a loose match here could pass `en` because `en-GB` is
+ * installed while the sidecar went on to fetch `en-US`. The caption panel
+ * picks from that same list, so its ids match as they are.
+ */
+async function assertSpeechModelInstalled(locale: string): Promise<void> {
+  const listing = await readLocales(SPEECH_BIN_PATH);
+  const wanted = locale.toLowerCase();
+  const installed = listing.locales.some(
+    (entry) => entry.installed && entry.id.toLowerCase() === wanted,
+  );
+  if (!installed) {
+    throw new Error(
+      `${LOCKDOWN_REFUSAL}: the speech model for ${locale} is not on this Mac and cannot be downloaded. ` +
+        `Choose a language that is already installed, or turn Lockdown Mode off.`,
+    );
+  }
+}
+
+/**
+ * The methods Lockdown Mode refuses before any audio is extracted: OpenAI
+ * always, and a speech server anywhere but this machine. Both go out through
+ * axios, which no session sees.
+ */
+function assertMethodAllowedInLockdown(method: TranscriptMethod): void {
+  if (method === "openai") {
+    throw new Error(`${LOCKDOWN_REFUSAL}: OpenAI transcription is not available.`);
+  }
+  if (method === "local" && blockedInLockdown(localSttUrl())) {
+    throw new Error(
+      `${LOCKDOWN_REFUSAL}: the speech server at ${localSttUrl()} is not on this machine.`,
+    );
+  }
+}
+
+/**
  * macOS's own recogniser, through the `cartcut-stt` sidecar.
  *
  * The only back end here that reports **per-word** timings without being asked
@@ -356,10 +399,15 @@ async function transcribeApple(
     throw new Error(reason);
   }
 
+  const locale = options.locale ?? app.getLocale();
+  if (isLockdown()) {
+    await assertSpeechModelInstalled(locale);
+  }
+
   const words = await transcribeWav(
     SPEECH_BIN_PATH,
     wavPath,
-    options.locale ?? app.getLocale(),
+    locale,
     options.onProgress,
     options.signal,
   );
@@ -392,11 +440,13 @@ export async function transcribeFile(
     throw new Error(`No such media file: ${mediaPath}`);
   }
 
+  // Lockdown Mode never picks OpenAI on its own; asked for by name, it is
+  // refused below, after the cache, since a cached transcript is already here.
   const chosen: TranscriptMethod =
     method ??
     (isNativeSpeechAvailable()
       ? "apple"
-      : store.get("ai_openai_key")
+      : store.get("ai_openai_key") && !isLockdown()
         ? "openai"
         : "local");
 
@@ -412,6 +462,10 @@ export async function transcribeFile(
   const cached = readCache(key);
   if (cached != null) {
     return cached;
+  }
+
+  if (isLockdown()) {
+    assertMethodAllowedInLockdown(chosen);
   }
 
   options.onProgress?.(0, "extracting");

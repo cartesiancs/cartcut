@@ -41,6 +41,7 @@ import {
   type ConfigSchema,
 } from "../extension/config";
 import { mainWindow } from "../lib/window";
+import { LOCKDOWN_REFUSAL, isLockdown } from "../lib/lockdown";
 
 /**
  * Every handler answers `{ ok }` rather than rejecting.
@@ -61,6 +62,16 @@ const dataFsPorts: DataFsPorts = {
 
 function failed(error: unknown): { ok: false; error: string } {
   return { ok: false, error: error instanceof Error ? error.message : String(error) };
+}
+
+/**
+ * Lockdown Mode refuses whatever would bring an extension in or start one:
+ * install, load unpacked, switch on, restart. Taking one away (uninstall,
+ * switch off, remove an unpacked folder) still works, since it can only
+ * shrink what runs once the mode is off again.
+ */
+function lockedOut(): { ok: false; error: string } | null {
+  return isLockdown() ? { ok: false, error: LOCKDOWN_REFUSAL } : null;
 }
 
 async function configOf(id: string): Promise<Record<string, string | number | boolean>> {
@@ -89,6 +100,12 @@ export const ipcExtensionHost = {
    * have the extension on disk.
    */
   inspect: async (_event: IpcMainInvokeEvent, file: unknown) => {
+    // Refused here rather than at `install`, so the panel does not show a
+    // permission prompt for something it will not be allowed to install.
+    const refused = lockedOut();
+    if (refused != null) {
+      return refused;
+    }
     try {
       if (typeof file !== "string" || file === "") {
         return failed(new Error("no file was chosen"));
@@ -115,6 +132,10 @@ export const ipcExtensionHost = {
   },
 
   install: async (_event: IpcMainInvokeEvent, file: unknown) => {
+    const refused = lockedOut();
+    if (refused != null) {
+      return refused;
+    }
     try {
       if (typeof file !== "string" || file === "") {
         return failed(new Error("no file was chosen"));
@@ -165,6 +186,12 @@ export const ipcExtensionHost = {
         return failed(new Error("that is not an extension id"));
       }
       const next = enabled === true;
+      if (next) {
+        const refused = lockedOut();
+        if (refused != null) {
+          return refused;
+        }
+      }
       setEnabled(id, next);
       if (!next) {
         // Told first, so the extension gets to run `deactivate` before the
@@ -179,6 +206,10 @@ export const ipcExtensionHost = {
   },
 
   loadUnpacked: async () => {
+    const refused = lockedOut();
+    if (refused != null) {
+      return refused;
+    }
     try {
       const parent = mainWindow;
       const { canceled, filePaths } = await dialog.showOpenDialog(parent, {
@@ -214,6 +245,10 @@ export const ipcExtensionHost = {
   },
 
   restart: async () => {
+    const refused = lockedOut();
+    if (refused != null) {
+      return refused;
+    }
     restartExtensionHost();
     return { ok: true as const };
   },

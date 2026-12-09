@@ -1,6 +1,7 @@
 import { net } from "electron";
 
 import { ffmpegConfig } from "./lib/ffmpeg.js";
+import { isLockdown } from "./lib/lockdown.js";
 
 import config from "./config.json";
 
@@ -51,6 +52,10 @@ export const validateFFprobe = async () => {
 };
 
 export const downloadFfmpeg = (binType) => {
+  if (isLockdown()) {
+    log.warn(`[lockdown] refused to download ${binType || "ffmpeg"}`);
+    return;
+  }
   let type = binType || "ffmpeg"; // ffmpeg, ffprobe
   let receivedBytes = 0;
   let totalBytes = 0;

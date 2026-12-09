@@ -16,6 +16,8 @@
 
 import type { IpcMainInvokeEvent, WebContents } from "electron";
 
+import { LOCKDOWN_REFUSAL, isLockdown } from "../lib/lockdown";
+
 import {
   TtsCancelled,
   ensureSpoken,
@@ -129,6 +131,10 @@ export const ipcTts = {
     event: IpcMainInvokeEvent,
     jobId: string,
   ): Promise<TtsDownloadResult> => {
+    // A model already downloaded still speaks; only fetching one is refused.
+    if (isLockdown()) {
+      return { ok: false, error: LOCKDOWN_REFUSAL };
+    }
     if (download != null) {
       return { ok: false, error: "A model download is already running." };
     }

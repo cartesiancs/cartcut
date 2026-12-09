@@ -135,3 +135,68 @@ describe("reduceHost", () => {
     }
   });
 });
+
+describe("Lockdown Mode: suspend and resume", () => {
+  const ready = () => run([{ type: "fork", at: 0 }, { type: "ready", at: 1 }]);
+  const suspended = () => reduceHost(ready(), { type: "suspend", at: 2 });
+
+  it("suspends from every state but a quit", () => {
+    const states: HostSession[] = [
+      initialHostSession(),
+      run([{ type: "fork", at: 0 }]),
+      ready(),
+      run([{ type: "fork", at: 0 }, { type: "ready", at: 1 }, { type: "exit", at: 2, code: 1 }]),
+    ];
+    for (const session of states) {
+      expect(reduceHost(session, { type: "suspend", at: 99 }).state).toBe("suspended");
+    }
+    const stopped = reduceHost(ready(), { type: "stop", at: 3 });
+    expect(reduceHost(stopped, { type: "suspend", at: 4 })).toBe(stopped);
+  });
+
+  it("forks for nothing while suspended: not a fork, a restart, a reload or a crash", () => {
+    const session = suspended();
+    for (const event of [
+      { type: "fork", at: 3 },
+      { type: "restart", at: 3 },
+      { type: "reload", at: 3 },
+      { type: "ready", at: 3 },
+      { type: "suspend", at: 3 },
+    ] as HostEvent[]) {
+      expect(reduceHost(session, event)).toBe(session);
+    }
+  });
+
+  it("does not count the host it shut down as a crash", () => {
+    const session = suspended();
+    expect(reduceHost(session, { type: "exit", at: 3, code: 0 })).toBe(session);
+    expect(session.crashes).toEqual([]);
+  });
+
+  it("resumes into a restart with a fresh budget", () => {
+    const crashed = run(
+      [{ type: "exit", at: 2, code: 1 }, { type: "fork", at: 3 }, { type: "ready", at: 4 }],
+      ready(),
+    );
+    expect(crashed.crashes.length).toBe(1);
+    const resumed = run(
+      [
+        { type: "suspend", at: 5 },
+        { type: "resume", at: 6 },
+      ],
+      crashed,
+    );
+    expect(resumed).toEqual({ state: "restarting", crashes: [], lastError: null, restartDelayMs: 0 });
+    expect(reduceHost(resumed, { type: "fork", at: 7 }).state).toBe("starting");
+  });
+
+  it("resumes nothing that was not suspended", () => {
+    for (const session of [initialHostSession(), ready(), reduceHost(ready(), { type: "stop", at: 2 })]) {
+      expect(reduceHost(session, { type: "resume", at: 9 })).toBe(session);
+    }
+  });
+
+  it("still quits from suspended", () => {
+    expect(reduceHost(suspended(), { type: "stop", at: 9 }).state).toBe("stopped");
+  });
+});

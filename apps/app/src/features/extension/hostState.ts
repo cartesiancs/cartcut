@@ -15,7 +15,9 @@ export type HostStateName =
   | "ready"
   | "degraded"
   | "restarting"
-  | "stopped";
+  | "stopped"
+  /** Lockdown Mode is on; nothing runs until it is off. */
+  | "suspended";
 
 export interface IHostStateStore {
   state: HostStateName;
@@ -44,6 +46,8 @@ export const hostStateStore = createStore<IHostStateStore>((set) => ({
 export interface HostNotice {
   /** One word: what the host is doing. */
   label: string;
+  /** A Material Symbols name, when the notice is not a warning. */
+  icon?: string;
   /** Why, when main said. */
   detail: string | null;
   /** Whether a restart button belongs beside it: not while one is under way. */
@@ -52,6 +56,14 @@ export interface HostNotice {
 
 /** What the Extensions panel's notice shows. Null when there is nothing to say. */
 export function hostNotice(state: IHostStateStore): HostNotice | null {
+  if (state.state === "suspended") {
+    return {
+      label: "Lockdown Mode",
+      icon: "shield",
+      detail: "No extension runs while it is on. Turn it off in Settings, Security.",
+      restartable: false,
+    };
+  }
   if (state.state === "restarting") {
     return { label: "Restarting", detail: state.lastError, restartable: false };
   }
@@ -59,4 +71,13 @@ export function hostNotice(state: IHostStateStore): HostNotice | null {
     return { label: "Stopped", detail: state.lastError, restartable: true };
   }
   return null;
+}
+
+/**
+ * Lockdown Mode is on. The Extensions panel refuses to bring anything in
+ * while it is: install, load unpacked, switch on, restart. Main refuses them
+ * too; this only keeps the buttons from offering what will be refused.
+ */
+export function isHostLockedDown(state: Pick<IHostStateStore, "state">): boolean {
+  return state.state === "suspended";
 }

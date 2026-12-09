@@ -9,6 +9,8 @@ import { LEARN_MORE_URL, MENU_LAYOUT, type MenuSpecial } from "./menuLayout.js";
 import { autosaveSubmenu } from "./autosaveMenu.js";
 import { autosaveRings } from "./autosave.js";
 import isDev from "electron-is-dev";
+import { isLockdown } from "./lockdown.js";
+import { openExternalGuarded } from "./shell.js";
 
 const isMac = process.platform === "darwin";
 
@@ -168,9 +170,11 @@ function specialItems(special: MenuSpecial): any[] {
       return [
         {
           label: "Learn More",
+          // A web page; Lockdown Mode greys it out and rebuilds the menu when
+          // it changes.
+          enabled: !isLockdown(),
           click: async () => {
-            const { shell } = require("electron");
-            await shell.openExternal(LEARN_MORE_URL);
+            await openExternalGuarded(LEARN_MORE_URL);
           },
         },
       ];

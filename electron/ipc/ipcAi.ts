@@ -14,6 +14,7 @@ import {
 } from "../mcp/server";
 import { skillAddCommand } from "../mcp/skillResource";
 import { fileBlob } from "../mcp/transcribe";
+import { LOCKDOWN_REFUSAL, isLockdown } from "../lib/lockdown";
 const store = new Store();
 
 const llmPromptfilePath = path.join(
@@ -27,6 +28,10 @@ const llmPromptfilePath = path.join(
 
 export const ipcAi = {
   stt: async (evt, filepath) => {
+    // OpenAI goes out through axios, which no session sees.
+    if (isLockdown()) {
+      return { status: 0, error: LOCKDOWN_REFUSAL };
+    }
     try {
       if (!filepath) {
         return { status: 0 };
@@ -63,6 +68,9 @@ export const ipcAi = {
   },
 
   text: async (evt, model, question) => {
+    if (isLockdown()) {
+      return { status: 0, error: LOCKDOWN_REFUSAL };
+    }
     try {
       if (!question) {
         return { status: 0 };
@@ -118,12 +126,14 @@ export const ipcAi = {
       codexSkillCommand: skillAddCommand("codex"),
       alreadyRunning: result.alreadyRunning,
       error: result.error,
+      lockdown: isLockdown(),
     };
   },
 
   mcpStatus: async () => ({
     status: 1,
     running: isMcpRunning(),
+    lockdown: isLockdown(),
     url: mcpUrl(),
     token: mcpToken(),
     command: mcpAddCommand(),

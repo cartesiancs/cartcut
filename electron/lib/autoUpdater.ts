@@ -6,6 +6,7 @@ import {
 import { autoUpdater } from "electron-updater";
 import log from "electron-log";
 
+import { LOCKDOWN_REFUSAL, isLockdown } from "./lockdown.js";
 import {
   createUpdateSession,
   type UpdateEvent,
@@ -36,6 +37,8 @@ import {
  */
 
 let session: UpdateSession | null = null;
+/** Whether this launch has asked GitHub yet. Lockdown Mode skips the launch check. */
+let checked = false;
 
 export function installUpdater(webContents: WebContents): void {
   // `ipcMain.handle` throws on a second registration of the same channel.
@@ -73,18 +76,49 @@ export function installUpdater(webContents: WebContents): void {
     },
   };
 
-  const current = createUpdateSession(port, sendTo(webContents), log);
+  const send = sendTo(webContents);
+  const current = createUpdateSession(port, send, log);
   session = current;
 
   ipcMain.handle("update:getState", () => current.snapshot());
-  ipcMain.handle("update:download", () => current.download());
+  ipcMain.handle("update:download", () => {
+    // An update announced before the mode went on is still on the card. The
+    // card is told why nothing happens, and the session stays `available`, so
+    // the same button works once the mode is off.
+    if (isLockdown()) {
+      const last = current.snapshot();
+      if (last != null) {
+        send({ kind: "failed", version: last.version, message: LOCKDOWN_REFUSAL });
+      }
+      return;
+    }
+    return current.download();
+  });
   ipcMain.handle("update:install", () => current.install());
 
+  if (!isLockdown()) {
+    checkForUpdates();
+  }
+}
+
+function checkForUpdates(): void {
+  checked = true;
   autoUpdater.checkForUpdates()?.catch((error) => {
     // Already logged through the `error` event; caught so it is not also an
     // unhandled rejection.
     log.warn(`Update check did not complete: ${error}`);
   });
+}
+
+/**
+ * The launch check, late: Lockdown Mode was on at launch and has just been
+ * turned off. Nothing if a check already ran, or the updater is not installed.
+ */
+export function checkForUpdatesOnce(): void {
+  if (session == null || checked || isLockdown()) {
+    return;
+  }
+  checkForUpdates();
 }
 
 /** Whether the app is quitting to install, so a close must not be cancelled. */

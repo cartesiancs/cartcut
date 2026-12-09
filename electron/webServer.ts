@@ -6,7 +6,17 @@ import bodyParser from "body-parser";
 import { Server as SocketIOServer } from "socket.io";
 import { connectSocket } from "./server/sockets/conn";
 
-export function runServer() {
+export type RunningServer = {
+  server: http.Server;
+  /**
+   * Disconnect every socket.io client, then close the HTTP server.
+   * `server.close` alone leaves upgraded websocket connections open.
+   */
+  close(): Promise<void>;
+};
+
+/** Answers the running server, so Lockdown Mode can close it. */
+export function runServer(): RunningServer {
   const staticDir = path.join(__dirname, "../apps/app");
 
   const app = express();
@@ -32,4 +42,13 @@ export function runServer() {
   server.listen(9825, () => {
     console.log("Static server running at http://localhost:9825");
   });
+
+  return {
+    server,
+    close: () =>
+      new Promise<void>((resolve) => {
+        io.close(() => resolve());
+        server.closeAllConnections();
+      }),
+  };
 }

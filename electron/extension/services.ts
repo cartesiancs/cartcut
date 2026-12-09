@@ -18,6 +18,7 @@ import path from "path";
 import { clipboard, dialog, safeStorage, shell } from "electron";
 
 import { ffmpegConfig } from "../lib/ffmpeg";
+import { openExternalGuarded } from "../lib/shell";
 import { extensionDataDir, storageFileFor } from "./dirs";
 import {
   coerceConfigValue,
@@ -145,7 +146,7 @@ export function createServiceHandlers(ctx: ServiceContext) {
         // an arbitrary string is how a `file://` to an installer becomes a
         // double click nobody made.
         if (/^https?:\/\//.test(target)) {
-          await shell.openExternal(target);
+          await openExternalGuarded(target);
           return null;
         }
         await shell.openPath(target);

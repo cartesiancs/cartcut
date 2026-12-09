@@ -8,6 +8,7 @@ import {
 } from "../../states/renderOptionStore";
 import { getLocationEnv } from "../../functions/getLocationEnv";
 import { IMediaLoadStore, mediaLoadStore } from "../../states/mediaLoadStore";
+import { lockdownStore } from "../lockdown/lockdownStore";
 import {
   criticalDamping,
   springDurationMs,
@@ -62,6 +63,8 @@ export class ElementTimelineBottomScroll extends LitElement {
   codexConfig = "";
   codexSkillCommand = "";
   mcpError = "";
+  /** Lockdown Mode keeps the bridge down, and the panel says so instead of offering Start. */
+  mcpLockdown = false;
   /** Which option of the ⚡ panel is showing. */
   aiTab: AiTab = "claude";
   /** Which Copy button last copied, so only that one says so. */
@@ -94,6 +97,7 @@ export class ElementTimelineBottomScroll extends LitElement {
     window.electronAPI.req.agent?.getStatus?.().then((result) => {
       if (result?.status == 1) {
         this.isRunMcp = result.running;
+        this.mcpLockdown = result.lockdown === true;
         this.mcpCommand = result.command;
         this.skillCommand = result.skillCommand ?? "";
         this.codexConfig = result.codexConfig ?? "";
@@ -112,8 +116,16 @@ export class ElementTimelineBottomScroll extends LitElement {
       this.codexSkillCommand =
         result.codexSkillCommand ?? this.codexSkillCommand;
       this.mcpError = result.error ?? "";
+      this.mcpLockdown = result.lockdown === true;
       this.requestUpdate();
     });
+  }
+
+  /** Why the bridge is down, in the line above the steps. */
+  bridgeDownText() {
+    return this.mcpLockdown
+      ? html`The editor bridge is off while Lockdown Mode is on.`
+      : html`The editor bridge is not running.`;
   }
 
   _copy(which: CopyTarget, text: string) {
@@ -558,7 +570,7 @@ export class ElementTimelineBottomScroll extends LitElement {
         ${this.isRunMcp
           ? html`CartCut is listening. Run these once in your terminal, from
             any folder, then ask Claude Code to edit.`
-          : html`The editor bridge is not running.`}
+          : this.bridgeDownText()}
       </span>
 
       <div class="connect-steps">
@@ -584,7 +596,7 @@ export class ElementTimelineBottomScroll extends LitElement {
         ${this.isRunMcp
           ? html`CartCut is listening. Add it to Codex once, then ask Codex to
             edit.`
-          : html`The editor bridge is not running.`}
+          : this.bridgeDownText()}
       </span>
 
       <div class="connect-steps">
@@ -670,6 +682,11 @@ export class ElementTimelineBottomScroll extends LitElement {
 
   /** Shown in place of step 1 while the bridge is down, on either agent's tab. */
   renderStartBridge() {
+    if (this.mcpLockdown) {
+      return html`<span class="text-secondary" style="font-size: 12px;"
+        >Turn Lockdown Mode off in Settings, Security, to connect an agent.</span
+      >`;
+    }
     return html`<span
         class="text-danger ${this.mcpError ? "" : "d-none"}"
         style="font-size: 12px;"
@@ -681,11 +698,21 @@ export class ElementTimelineBottomScroll extends LitElement {
   }
 
   runSelfhosted() {
-    window.electronAPI.req.selfhosted.run();
-    this.isRunSelfhosted = true;
+    // Refused under Lockdown Mode: the server listens on every interface.
+    window.electronAPI.req.selfhosted.run().then((result) => {
+      this.isRunSelfhosted = result?.status == 1;
+      this.requestUpdate();
+    });
   }
 
   createRenderRoot() {
+    // Lockdown Mode stops or restarts the bridge in main; read what it now is.
+    lockdownStore.subscribe((state, previous) => {
+      if (state.on !== previous.on) {
+        this.refreshMcpStatus();
+      }
+    });
+
     renderOptionStore.subscribe((state: IRenderOptionStore) => {
       this.fps = state.options.fps;
     });

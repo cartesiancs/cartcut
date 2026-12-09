@@ -19,8 +19,9 @@ import type {
 export type CloudServer = { url: string | null; defaultUrl: string | null; custom: boolean };
 
 export type CloudPort = {
-  status: () => Promise<{ enabled: boolean; online: boolean } & CloudServer>;
-  setEnabled: (enabled: boolean) => Promise<{ enabled: boolean }>;
+  /** `enabled` is whether the cloud is usable now; `lockdown` says why not when the switch is on. */
+  status: () => Promise<{ enabled: boolean; lockdown?: boolean; online: boolean } & CloudServer>;
+  setEnabled: (enabled: boolean) => Promise<{ enabled: boolean; lockdown?: boolean }>;
   /** An empty string restores the default. `ok: false` for an unusable address. */
   setUrl: (url: string) => Promise<{ ok: boolean } & CloudServer>;
   catalog: (kind: CloudKind) => Promise<{ status: CloudStatus; items: CloudItem[] }>;

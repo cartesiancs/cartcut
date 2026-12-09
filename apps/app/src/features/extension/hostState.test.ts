@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { hostNotice, type HostStateName, type IHostStateStore } from "./hostState";
+import { hostNotice, isHostLockedDown, type HostStateName, type IHostStateStore } from "./hostState";
 
 function at(state: HostStateName, lastError: string | null = null): IHostStateStore {
   return { state, crashes: 0, lastError, report: () => {} };
@@ -27,5 +27,21 @@ describe("hostNotice", () => {
       detail: null,
       restartable: true,
     });
+  });
+
+  it("says Lockdown Mode is why nothing runs, and offers no restart it would refuse", () => {
+    const notice = hostNotice(at("suspended"));
+    expect(notice).toMatchObject({ label: "Lockdown Mode", icon: "shield", restartable: false });
+    expect(notice?.detail).toMatch(/Settings/);
+  });
+});
+
+describe("isHostLockedDown", () => {
+  it("is true only while suspended", () => {
+    const names: HostStateName[] = ["idle", "starting", "ready", "degraded", "restarting", "stopped"];
+    for (const state of names) {
+      expect(isHostLockedDown(at(state))).toBe(false);
+    }
+    expect(isHostLockedDown(at("suspended"))).toBe(true);
   });
 });

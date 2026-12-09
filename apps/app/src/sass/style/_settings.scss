@@ -325,6 +325,21 @@ settings-button {
   padding: 0 8px;
 }
 
+// A label with a sentence under it, for the one switch that has to say what
+// it turns off before it is pressed (Security's Lockdown Mode).
+.settings-label-stack {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.settings-desc {
+  max-width: 360px;
+  margin: 0 0 4px;
+  color: $opt-label;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
 // A short note under a control, with the one action it asks for.
 .settings-note {
   display: flex;

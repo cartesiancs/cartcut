@@ -21,6 +21,7 @@ import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { app } from "electron";
 import Store from "electron-store";
 import { registerTools } from "./tools";
+import { LOCKDOWN_REFUSAL, isLockdown } from "../lib/lockdown";
 import {
   SKILL_FALLBACK_INSTRUCTION,
   registerSkillResource,
@@ -322,6 +323,18 @@ export function startMcpServer(): Promise<{
   alreadyRunning: boolean;
   error?: string;
 }> {
+  // A connected agent reads the project and sends what it read to its own
+  // servers, so Lockdown Mode keeps the bridge down. The ⚡ panel shows this
+  // error as it is.
+  if (isLockdown()) {
+    return Promise.resolve({
+      ok: false,
+      url: mcpUrl(),
+      token: mcpToken(),
+      alreadyRunning: false,
+      error: LOCKDOWN_REFUSAL,
+    });
+  }
   if (isMcpRunning()) {
     return Promise.resolve({
       ok: true,
@@ -381,6 +394,9 @@ export async function stopMcpServer() {
     await transport.close().catch(() => {});
   }
   transports.clear();
+  // `close` alone only stops new connections; a client holding a keep-alive
+  // socket could otherwise go on talking to a bridge that says it is down.
   server?.close();
+  server?.closeAllConnections();
   server = null;
 }

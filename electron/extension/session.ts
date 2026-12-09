@@ -15,7 +15,19 @@
  * error in front of them.
  */
 
-export type HostState = "idle" | "starting" | "ready" | "degraded" | "restarting" | "stopped";
+export type HostState =
+  | "idle"
+  | "starting"
+  | "ready"
+  | "degraded"
+  | "restarting"
+  | "stopped"
+  /**
+   * Lockdown Mode is on. Like `stopped`, nothing forks: not a crash's
+   * restart, not the Restart button, not a file saved in an unpacked
+   * extension. Unlike `stopped`, it ends: `resume` leaves it.
+   */
+  | "suspended";
 
 export type HostSession = {
   state: HostState;
@@ -34,7 +46,11 @@ export type HostEvent =
   | { type: "reload"; at: number }
   /** A person pressed Restart. Clears the budget: they have seen the error. */
   | { type: "restart"; at: number }
-  | { type: "stop"; at: number };
+  | { type: "stop"; at: number }
+  /** Lockdown Mode went on. */
+  | { type: "suspend"; at: number }
+  /** Lockdown Mode went off. */
+  | { type: "resume"; at: number };
 
 /** How long a crash counts against the budget. */
 export const CRASH_WINDOW_MS = 5 * 60_000;
@@ -57,6 +73,8 @@ export function initialHostSession(): HostSession {
 export function reduceHost(session: HostSession, event: HostEvent): HostSession {
   switch (event.type) {
     case "fork": {
+      // `suspended` is not here, so a fork already scheduled when Lockdown
+      // Mode went on finds nothing to do.
       if (session.state !== "idle" && session.state !== "restarting") {
         return session;
       }
@@ -74,7 +92,7 @@ export function reduceHost(session: HostSession, event: HostEvent): HostSession 
       // A process that exits after `stop` did what it was told. Counting that
       // as a crash would spend the budget every time the app quits, and the
       // next launch would open straight into a degraded host.
-      if (session.state === "stopped" || session.state === "idle") {
+      if (session.state === "stopped" || session.state === "idle" || session.state === "suspended") {
         return session;
       }
 
@@ -92,7 +110,7 @@ export function reduceHost(session: HostSession, event: HostEvent): HostSession 
     }
 
     case "reload": {
-      if (session.state === "stopped") {
+      if (session.state === "stopped" || session.state === "suspended") {
         return session;
       }
       // Not a crash: the developer saved a file. Keeping the budget intact
@@ -102,7 +120,7 @@ export function reduceHost(session: HostSession, event: HostEvent): HostSession 
     }
 
     case "restart": {
-      if (session.state === "stopped") {
+      if (session.state === "stopped" || session.state === "suspended") {
         return session;
       }
       return { state: "restarting", crashes: [], lastError: null, restartDelayMs: 0 };
@@ -113,6 +131,23 @@ export function reduceHost(session: HostSession, event: HostEvent): HostSession 
         return session;
       }
       return { ...session, state: "stopped", restartDelayMs: 0 };
+    }
+
+    case "suspend": {
+      // A quit outranks the mode: a stopped host stays stopped.
+      if (session.state === "stopped" || session.state === "suspended") {
+        return session;
+      }
+      return { ...session, state: "suspended", restartDelayMs: 0 };
+    }
+
+    case "resume": {
+      if (session.state !== "suspended") {
+        return session;
+      }
+      // A fresh budget: whatever crashed before the mode went on has not had
+      // a chance to crash since.
+      return { state: "restarting", crashes: [], lastError: null, restartDelayMs: 0 };
     }
 
     default:

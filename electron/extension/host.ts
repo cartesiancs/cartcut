@@ -54,6 +54,7 @@ import {
 } from "./session";
 import { disabledIds, isEnabled, unpackedPaths } from "./settings";
 import { LONG_TIMEOUT_MS, SHORT_TIMEOUT_MS } from "./protocol";
+import { isLockdown } from "../lib/lockdown";
 
 const realFs: FsPorts = {
   readdir: (dir) => fsp.readdir(dir),
@@ -236,12 +237,14 @@ function scheduleFork(delayMs: number): void {
 async function collectExtensions(): Promise<Discovered[]> {
   const found = await scanExtensionRoots(extensionsRoot(), unpackedPaths(), realFs);
   const disabled = new Set(disabledIds());
+  const locked = isLockdown();
   return found.map((entry) => ({
     ...entry,
     // A disabled extension is still discovered and still listed, so the panel
     // can offer to switch it back on. It simply never reaches the host with a
-    // manifest, which is what the host loads from.
-    manifest: disabled.has(entry.id) ? null : entry.manifest,
+    // manifest, which is what the host loads from. Lockdown Mode treats every
+    // extension that way.
+    manifest: locked || disabled.has(entry.id) ? null : entry.manifest,
   }));
 }
 
@@ -257,7 +260,11 @@ function payloadFor(entry: Discovered) {
 }
 
 async function forkHost(): Promise<void> {
-  if (quitting) {
+  // Every fork passes here: launch, a crash's restart, the Restart button,
+  // an unpacked extension saved on disk. Lockdown Mode is checked here and
+  // not only by the reducer, because an extension is a Node process and its
+  // permissions are advice; not starting it is the only real refusal.
+  if (quitting || isLockdown()) {
     return;
   }
   teardownRuntime();
@@ -423,7 +430,13 @@ export function attachExtensionHost(webContents: WebContents): void {
 }
 
 export function startExtensionHost(): void {
-  if (runtime != null || session.state === "starting") {
+  if (isLockdown()) {
+    // So the panel says why nothing is running, and `resume` has a state to
+    // leave when the mode goes off.
+    dispatch({ type: "suspend", at: Date.now() });
+    return;
+  }
+  if (runtime != null || session.state === "starting" || session.state === "suspended") {
     return;
   }
   void forkHost();
@@ -459,6 +472,42 @@ export async function stopExtensionHost(): Promise<void> {
     new Promise((resolve) => setTimeout(resolve, SHUTDOWN_GRACE_MS)),
   ]);
   teardownRuntime();
+}
+
+/**
+ * Lockdown Mode went on: stop the host and forget everything it contributed.
+ *
+ * `stopExtensionHost` is for quitting and cannot be undone; this can. It asks
+ * the host to shut down as a quit does, so an extension's `deactivate` still
+ * runs, but leaves `quitting` alone. The tools, menus and phases the host
+ * reported are dropped here because nothing else drops them: after a quit
+ * nobody is left to see them, after a suspend the MCP tool list and the
+ * Extensions menu would go on offering an extension that is not running.
+ */
+export async function suspendExtensionHost(): Promise<void> {
+  if (restartTimer != null) {
+    clearTimeout(restartTimer);
+    restartTimer = null;
+  }
+  const current = runtime;
+  dispatch({ type: "suspend", at: Date.now() });
+  if (current != null) {
+    await Promise.race([
+      current.main.request("host.shutdown", {}, { timeoutMs: SHUTDOWN_GRACE_MS }).catch(() => null),
+      new Promise((resolve) => setTimeout(resolve, SHUTDOWN_GRACE_MS)),
+    ]);
+    teardownRuntime();
+  }
+  phases.clear();
+  tools.clear();
+  menus.clear();
+  toolsChanged?.();
+  menuChanged?.();
+}
+
+/** Lockdown Mode went off: fork the host again, with a fresh crash budget. */
+export function resumeExtensionHost(): void {
+  dispatch({ type: "resume", at: Date.now() });
 }
 
 /** Whether a request could be answered right now. */
@@ -550,7 +599,11 @@ export function listExtensions(): ExtensionListing[] {
       version: entry.manifest?.version ?? "",
       description: entry.manifest?.description ?? "",
       permissions: entry.manifest?.permissions ?? [],
-      enabled: isEnabled(entry.id),
+      // What every consumer of this listing keys on: the preset, template
+      // and animation preset scans, the webview guard and the
+      // `cartcut-ext://` resolver. So Lockdown Mode closes all of them here,
+      // while the user's own enabled list stays as it was.
+      enabled: isEnabled(entry.id) && !isLockdown(),
       phase: reported?.phase ?? (entry.errors.length > 0 ? "failed" : "discovered"),
       errors: [...entry.errors, ...(reported?.error == null ? [] : [reported.error])],
       configuration: entry.manifest?.contributes.configuration ?? null,

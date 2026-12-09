@@ -14,13 +14,14 @@
 import { net, type IpcMainInvokeEvent } from "electron";
 
 import { isCloudKind } from "../lib/cloud/cloudPaths";
+import { isLockdown } from "../lib/lockdown";
 import {
   cancelCloudJob,
   clearCloudInstalls,
+  cloudActive,
   cloudBaseUrl,
   cloudCatalog,
   cloudDownload,
-  cloudEnabled,
   cloudGifPage,
   cloudInstallSummary,
   customCloudUrl,
@@ -70,11 +71,21 @@ function serverState() {
 }
 
 export const ipcCloud = {
-  status: async () => ({ enabled: cloudEnabled(), online: net.isOnline(), ...serverState() }),
+  // `enabled` is whether the cloud can be used now; `lockdown` says why not
+  // when the switch itself is on.
+  status: async () => ({
+    enabled: cloudActive(),
+    lockdown: isLockdown(),
+    online: net.isOnline(),
+    ...serverState(),
+  }),
 
+  /** Refused while Lockdown Mode is on: the switch keeps what the user chose. */
   setEnabled: async (_event: IpcMainInvokeEvent, enabled: unknown) => {
-    setCloudEnabled(enabled === true);
-    return { enabled: cloudEnabled() };
+    if (!isLockdown()) {
+      setCloudEnabled(enabled === true);
+    }
+    return { enabled: cloudActive(), lockdown: isLockdown() };
   },
 
   /** A string sets the server, an empty one restores the default. */

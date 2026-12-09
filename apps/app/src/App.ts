@@ -21,6 +21,7 @@ import { documentFontEntries, faceReady } from "./features/font/fontFaces";
 import { useTimelineStore } from "./states/timelineStore";
 import { compositionDataOf } from "./states/timelineWorkspace";
 import { startCloud } from "./features/cloud/cloudStore";
+import { startLockdown } from "./features/lockdown/lockdownStore";
 import { MOBILE_LAYOUT } from "./features/mobile/install";
 import "./features/mobile/mobileShell";
 import { readUiScale, reflectUiScale } from "./features/settings/uiScalePort";
@@ -111,6 +112,9 @@ export class App extends LitElement {
     // The cloud's setting and the connection events only. No catalog is asked
     // for here: each browser asks the first time it is on screen.
     void startCloud();
+    // Lockdown Mode's flag, for Settings and the ⚡ panel. Main enforces it
+    // whether or not this has answered.
+    void startLockdown();
 
     // The window is already at the UI scale (main creates it zoomed); this is
     // the one CSS variable that undoes it for the window buttons' room. The

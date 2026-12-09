@@ -41,6 +41,11 @@ export interface ICloudStore {
    * knows which build this is.
    */
   enabled: boolean;
+  /**
+   * Lockdown Mode is on, so `enabled` is false whatever the switch says and
+   * Settings shows the switch as unavailable rather than off.
+   */
+  lockdown: boolean;
   /** `navigator.onLine`, kept by the `online` and `offline` events. */
   online: boolean;
   /** The server in use: the one typed into Settings, else the default. */
@@ -59,6 +64,7 @@ export interface ICloudStore {
 export const cloudStore = createStore<ICloudStore>(() => ({
   available: false,
   enabled: false,
+  lockdown: false,
   online: true,
   url: null,
   defaultUrl: null,
@@ -132,10 +138,18 @@ export async function startCloud(): Promise<void> {
   window.addEventListener("online", () => cloudStore.setState({ online: true, catalogs: {} }));
   window.addEventListener("offline", () => cloudStore.setState({ online: false, catalogs: {} }));
 
+  await readStatus();
+}
+
+async function readStatus(): Promise<void> {
+  if (port == null) {
+    return;
+  }
   try {
     const status = await port.status();
     cloudStore.setState({
       enabled: status?.enabled !== false,
+      lockdown: status?.lockdown === true,
       url: status?.url ?? null,
       defaultUrl: status?.defaultUrl ?? null,
       customUrl: status?.custom === true,
@@ -144,6 +158,17 @@ export async function startCloud(): Promise<void> {
     // Main did not answer. Off stands, and main's own gate still decides
     // every request.
   }
+}
+
+/**
+ * Ask main again, after something outside this store changed what it
+ * answers: Lockdown Mode going on or off. Every catalog is dropped, as a
+ * switch of the setting drops them, so a panel showing cloud tiles hides
+ * them at once, or asks again.
+ */
+export async function refreshCloudStatus(): Promise<void> {
+  cloudStore.setState({ catalogs: {} });
+  await readStatus();
 }
 
 /**
@@ -158,6 +183,7 @@ export function subscribeCloudListing(listener: () => void): () => void {
     const changed =
       state.catalogs !== last.catalogs ||
       state.enabled !== last.enabled ||
+      state.lockdown !== last.lockdown ||
       state.online !== last.online ||
       state.available !== last.available ||
       state.url !== last.url ||
@@ -345,7 +371,11 @@ export async function setCloudEnabled(enabled: boolean): Promise<void> {
   }
   try {
     const result = await port.setEnabled(enabled);
-    cloudStore.setState({ enabled: result?.enabled !== false, catalogs: {} });
+    cloudStore.setState({
+      enabled: result?.enabled !== false,
+      lockdown: result?.lockdown === true,
+      catalogs: {},
+    });
   } catch {
     // Main did not take it. Leave the store as it was, so the toggle shows
     // what main still believes.

@@ -10,10 +10,11 @@
  * General (the language, which used to be a Bootstrap modal of its own, and
  * the UI scale) and the cloud, which can also delete everything downloaded from it, and
  * storage: the temporary files, the screen recorder's takes, and the folders
- * where the app keeps its files.
+ * where the app keeps its files; and security, which holds Lockdown Mode.
  *
  * Words are kept to labels. A row says what it controls in a word or two, and
- * the only sentence anywhere is an error.
+ * the only sentences are an error and Lockdown Mode's description: a switch
+ * that turns off half the app has to say which half before it is pressed.
  */
 
 import { LitElement, html, nothing } from "lit";
@@ -30,15 +31,26 @@ import {
   setCloudUrl,
   subscribeCloudListing,
 } from "../cloud/cloudStore";
+import { lockdownStore, setLockdown } from "../lockdown/lockdownStore";
 import { loadPresets } from "../fx/presetRegistry";
 import { refreshTemplateLibrary } from "../template/templateRegistry";
-import { criticalDamping, springDurationMs, springEasing, type Spring } from "../motion/spring";
+import {
+  criticalDamping,
+  springDurationMs,
+  springEasing,
+  type Spring,
+} from "../motion/spring";
 import {
   UI_SCALES,
   uiScaleLabel,
   type UiScale,
 } from "../../../../../electron/lib/uiScale";
-import { readUiScale, reflectUiScale, requestUiScale, uiScalePort } from "./uiScalePort";
+import {
+  readUiScale,
+  reflectUiScale,
+  requestUiScale,
+  uiScalePort,
+} from "./uiScalePort";
 import {
   clearRecordingFiles,
   clearTempFiles,
@@ -49,12 +61,13 @@ import {
   type StorageFolder,
 } from "./storagePort";
 
-type Section = "general" | "cloud" | "storage";
+type Section = "general" | "cloud" | "storage" | "security";
 
 const SECTIONS: ReadonlyArray<{ id: Section; icon: string; label: string }> = [
   { id: "general", icon: "tune", label: "setting.section_general" },
   { id: "cloud", icon: "cloud", label: "setting.section_cloud" },
   { id: "storage", icon: "hard_drive", label: "setting.section_storage" },
+  { id: "security", icon: "shield", label: "setting.section_security" },
 ];
 
 /** The folders Storage can open. Recordings opens from its own row. */
@@ -87,7 +100,8 @@ const FADE_MS = 140;
 /** Flat and quick on the way out, matching `_settings.scss`. */
 const EXIT_MS = 120;
 
-const FOCUSABLE = "button:not([disabled]), input:not([disabled]), [tabindex='0']";
+const FOCUSABLE =
+  "button:not([disabled]), input:not([disabled]), [tabindex='0']";
 
 /** A size the way a file browser shows one: whole kilobytes, then one decimal. */
 function formatBytes(bytes: number): string {
@@ -101,7 +115,9 @@ function formatBytes(bytes: number): string {
 }
 
 function prefersReducedMotion(): boolean {
-  return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+  return (
+    window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true
+  );
 }
 
 @customElement("settings-dialog")
@@ -147,6 +163,7 @@ export class SettingsDialog extends LitElement {
   private lc = new LocaleController(this);
   private returnFocus: HTMLElement | null = null;
   private releaseCloud: (() => void) | null = null;
+  private releaseLockdown: (() => void) | null = null;
   private leaveTimer = 0;
 
   createRenderRoot() {
@@ -163,10 +180,15 @@ export class SettingsDialog extends LitElement {
     window.clearTimeout(this.leaveTimer);
     if (!this.isOpen) {
       this.returnFocus =
-        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
     }
     window.addEventListener("keydown", this.onKeydown, true);
     this.releaseCloud ??= subscribeCloudListing(() => this.requestUpdate());
+    this.releaseLockdown ??= lockdownStore.subscribe(() =>
+      this.requestUpdate(),
+    );
     this.isOpen = true;
     this.leaving = false;
     this.urlError = false;
@@ -194,6 +216,8 @@ export class SettingsDialog extends LitElement {
     window.removeEventListener("keydown", this.onKeydown, true);
     this.releaseCloud?.();
     this.releaseCloud = null;
+    this.releaseLockdown?.();
+    this.releaseLockdown = null;
 
     // Unmounted once the fade has run, so the exit is seen.
     this.leaving = true;
@@ -215,6 +239,8 @@ export class SettingsDialog extends LitElement {
     window.clearTimeout(this.leaveTimer);
     this.releaseCloud?.();
     this.releaseCloud = null;
+    this.releaseLockdown?.();
+    this.releaseLockdown = null;
     super.disconnectedCallback();
   }
 
@@ -233,10 +259,13 @@ export class SettingsDialog extends LitElement {
     scrim.animate([{ opacity: 0 }, { opacity: 1 }], fade);
     panel.animate([{ opacity: 0 }, { opacity: 1 }], fade);
     if (!prefersReducedMotion()) {
-      panel.animate([{ transform: `scale(${OPEN_FROM})` }, { transform: "none" }], {
-        duration: springDurationMs(OPEN_SPRING),
-        easing: springEasing(OPEN_SPRING),
-      });
+      panel.animate(
+        [{ transform: `scale(${OPEN_FROM})` }, { transform: "none" }],
+        {
+          duration: springDurationMs(OPEN_SPRING),
+          easing: springEasing(OPEN_SPRING),
+        },
+      );
     }
   }
 
@@ -274,7 +303,9 @@ export class SettingsDialog extends LitElement {
     if (panel == null) {
       return;
     }
-    const focusable = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE));
+    const focusable = Array.from(
+      panel.querySelectorAll<HTMLElement>(FOCUSABLE),
+    );
     if (focusable.length === 0) {
       return;
     }
@@ -307,9 +338,15 @@ export class SettingsDialog extends LitElement {
     void setCloudEnabled(!cloudStore.getState().enabled);
   };
 
+  private onToggleLockdown = (): void => {
+    void setLockdown(!lockdownStore.getState().on);
+  };
+
   /** On commit (Enter or leaving the field): each accepted address drops the catalogs. */
   private onUrlChange = async (event: Event): Promise<void> => {
-    this.urlError = !(await setCloudUrl((event.target as HTMLInputElement).value));
+    this.urlError = !(await setCloudUrl(
+      (event.target as HTMLInputElement).value,
+    ));
   };
 
   private onUrlInput = (): void => {
@@ -339,7 +376,11 @@ export class SettingsDialog extends LitElement {
     if (count === 0 || this.clearing) {
       return;
     }
-    if (!window.confirm(this.lc.t("setting.cloud_clear_confirm").replace("{n}", String(count)))) {
+    if (
+      !window.confirm(
+        this.lc.t("setting.cloud_clear_confirm").replace("{n}", String(count)),
+      )
+    ) {
       return;
     }
     this.clearing = true;
@@ -352,7 +393,10 @@ export class SettingsDialog extends LitElement {
   };
 
   private readStorage = async (): Promise<void> => {
-    const [temp, recordings] = await Promise.all([readTempSummary(), readRecordingsSummary()]);
+    const [temp, recordings] = await Promise.all([
+      readTempSummary(),
+      readRecordingsSummary(),
+    ]);
     this.temp = temp;
     this.recordings = recordings;
   };
@@ -363,7 +407,13 @@ export class SettingsDialog extends LitElement {
     if (bytes === 0 || this.clearingTemp) {
       return;
     }
-    if (!window.confirm(this.lc.t("setting.storage_temp_confirm").replace("{size}", formatBytes(bytes)))) {
+    if (
+      !window.confirm(
+        this.lc
+          .t("setting.storage_temp_confirm")
+          .replace("{size}", formatBytes(bytes)),
+      )
+    ) {
       return;
     }
     this.clearingTemp = true;
@@ -377,7 +427,11 @@ export class SettingsDialog extends LitElement {
   /** To the Trash, so a take deleted by mistake can still be put back. */
   private onClearRecordings = async (): Promise<void> => {
     const recordings = this.recordings;
-    if (recordings == null || recordings.files === 0 || this.clearingRecordings) {
+    if (
+      recordings == null ||
+      recordings.files === 0 ||
+      this.clearingRecordings
+    ) {
       return;
     }
     const question = this.lc
@@ -390,7 +444,8 @@ export class SettingsDialog extends LitElement {
     this.clearingRecordings = true;
     this.recordingsError = null;
     const result = await clearRecordingFiles();
-    this.recordingsError = result?.busy === true ? "busy" : result?.ok === true ? null : "failed";
+    this.recordingsError =
+      result?.busy === true ? "busy" : result?.ok === true ? null : "failed";
     this.clearingRecordings = false;
     await this.readStorage();
   };
@@ -434,7 +489,10 @@ export class SettingsDialog extends LitElement {
    * rule and its wording (`updatePrompt.ts`).
    */
   private onRestart = (): void => {
-    if (isProjectDirty() && !window.confirm(this.lc.t("update.unsaved_confirm"))) {
+    if (
+      isProjectDirty() &&
+      !window.confirm(this.lc.t("update.unsaved_confirm"))
+    ) {
       return;
     }
     window.electronAPI?.req?.app?.restart?.();
@@ -466,7 +524,9 @@ export class SettingsDialog extends LitElement {
                   <button
                     type="button"
                     role="radio"
-                    class="settings-seg-item ${language.id === chosen ? "is-on" : ""}"
+                    class="settings-seg-item ${language.id === chosen
+                      ? "is-on"
+                      : ""}"
                     aria-checked=${language.id === chosen ? "true" : "false"}
                     lang=${language.id}
                     @click=${() => this.onPickLanguage(language.id)}
@@ -479,7 +539,11 @@ export class SettingsDialog extends LitElement {
             ${owed
               ? html`<div class="settings-note">
                   <span>${t("setting.restart_to_apply")}</span>
-                  <button type="button" class="settings-text-btn" @click=${this.onRestart}>
+                  <button
+                    type="button"
+                    class="settings-text-btn"
+                    @click=${this.onRestart}
+                  >
                     ${t("setting.restart")}
                   </button>
                 </div>`
@@ -502,7 +566,9 @@ export class SettingsDialog extends LitElement {
                   <button
                     type="button"
                     role="radio"
-                    class="settings-seg-item ${scale === shownScale ? "is-on" : ""}"
+                    class="settings-seg-item ${scale === shownScale
+                      ? "is-on"
+                      : ""}"
                     aria-checked=${scale === shownScale ? "true" : "false"}
                     ?disabled=${noScale}
                     @click=${() => this.onPickUiScale(scale)}
@@ -524,6 +590,10 @@ export class SettingsDialog extends LitElement {
     // shape between builds, and say by being disabled that there is nothing
     // to set.
     const disabled = !cloud.available;
+    // Lockdown Mode closes the switch and the address without changing
+    // either, and says so under the switch; deleting what is downloaded is
+    // local and stays available.
+    const locked = cloud.lockdown;
     const t = (key: string) => this.lc.t(key);
 
     return html`
@@ -532,15 +602,22 @@ export class SettingsDialog extends LitElement {
           <label class="settings-label" for="settings-cloud-switch">
             ${t("setting.cloud_content")}
           </label>
-          <button
-            id="settings-cloud-switch"
-            type="button"
-            class="settings-switch"
-            role="switch"
-            aria-checked=${cloud.enabled && !disabled ? "true" : "false"}
-            ?disabled=${disabled}
-            @click=${this.onToggleCloud}
-          ></button>
+          <div class="settings-row-control is-end">
+            <button
+              id="settings-cloud-switch"
+              type="button"
+              class="settings-switch"
+              role="switch"
+              aria-checked=${cloud.enabled && !disabled ? "true" : "false"}
+              ?disabled=${disabled || locked}
+              @click=${this.onToggleCloud}
+            ></button>
+            ${locked
+              ? html`<div class="settings-note">
+                  ${t("setting.cloud_lockdown")}
+                </div>`
+              : nothing}
+          </div>
         </div>
 
         <div class="settings-row">
@@ -558,11 +635,11 @@ export class SettingsDialog extends LitElement {
                 placeholder=${cloud.defaultUrl ?? ""}
                 aria-invalid=${this.urlError ? "true" : "false"}
                 .value=${cloud.customUrl ? (cloud.url ?? "") : ""}
-                ?disabled=${disabled}
+                ?disabled=${disabled || locked}
                 @input=${this.onUrlInput}
                 @change=${this.onUrlChange}
               />
-              ${cloud.customUrl
+              ${cloud.customUrl && !locked
                 ? html`<button
                     type="button"
                     class="settings-field-btn"
@@ -575,7 +652,9 @@ export class SettingsDialog extends LitElement {
                 : nothing}
             </div>
             ${this.urlError
-              ? html`<div class="settings-error">${t("setting.cloud_url_invalid")}</div>`
+              ? html`<div class="settings-error">
+                  ${t("setting.cloud_url_invalid")}
+                </div>`
               : nothing}
           </div>
         </div>
@@ -588,16 +667,51 @@ export class SettingsDialog extends LitElement {
               <button
                 type="button"
                 class="settings-text-btn is-danger"
-                ?disabled=${disabled || this.clearing || (this.downloaded?.items ?? 0) === 0}
+                ?disabled=${disabled ||
+                this.clearing ||
+                (this.downloaded?.items ?? 0) === 0}
                 @click=${this.onClearDownloads}
               >
                 ${t("setting.cloud_clear")}
               </button>
             </div>
             ${this.clearFailed
-              ? html`<div class="settings-error">${t("setting.cloud_clear_failed")}</div>`
+              ? html`<div class="settings-error">
+                  ${t("setting.cloud_clear_failed")}
+                </div>`
               : nothing}
           </div>
+        </div>
+      </div>
+    `;
+  }
+
+  private securitySection() {
+    const t = (key: string) => this.lc.t(key);
+    const lockdown = lockdownStore.getState();
+    // No bridge on the web build. A page served over the network cannot
+    // promise to make no connection, so the row stays and is disabled, and
+    // says why.
+    const disabled = !lockdown.available;
+
+    return html`
+      <div class="settings-group">
+        <div class="settings-row">
+          <div class="settings-label-stack">
+            <label class="settings-label" for="settings-lockdown-switch">
+              ${t("setting.lockdown")}
+            </label>
+          </div>
+          <button
+            id="settings-lockdown-switch"
+            type="button"
+            class="settings-switch"
+            role="switch"
+            aria-checked=${lockdown.on && !disabled ? "true" : "false"}
+            aria-busy=${lockdown.pending ? "true" : "false"}
+            ?disabled=${disabled || lockdown.pending}
+            @click=${this.onToggleLockdown}
+          ></button>
         </div>
       </div>
     `;
@@ -609,7 +723,9 @@ export class SettingsDialog extends LitElement {
     const disabled = storagePort() == null;
     const openFailed = (folder: StorageFolder) =>
       this.openFailed === folder
-        ? html`<div class="settings-error">${t("setting.storage_open_failed")}</div>`
+        ? html`<div class="settings-error">
+            ${t("setting.storage_open_failed")}
+          </div>`
         : nothing;
 
     return html`
@@ -622,14 +738,18 @@ export class SettingsDialog extends LitElement {
               <button
                 type="button"
                 class="settings-text-btn is-danger"
-                ?disabled=${disabled || this.clearingTemp || (this.temp?.bytes ?? 0) === 0}
+                ?disabled=${disabled ||
+                this.clearingTemp ||
+                (this.temp?.bytes ?? 0) === 0}
                 @click=${this.onClearTemp}
               >
                 ${t("setting.storage_delete")}
               </button>
             </div>
             ${this.tempFailed
-              ? html`<div class="settings-error">${t("setting.storage_failed")}</div>`
+              ? html`<div class="settings-error">
+                  ${t("setting.storage_failed")}
+                </div>`
               : nothing}
           </div>
         </div>
@@ -700,7 +820,9 @@ export class SettingsDialog extends LitElement {
     if (this.temp == null) {
       return "";
     }
-    return this.temp.bytes === 0 ? this.lc.t("setting.storage_none") : formatBytes(this.temp.bytes);
+    return this.temp.bytes === 0
+      ? this.lc.t("setting.storage_none")
+      : formatBytes(this.temp.bytes);
   }
 
   /** "43 files, 412.0 MB", "None", or nothing while main has not answered. */
@@ -726,6 +848,8 @@ export class SettingsDialog extends LitElement {
         return this.cloudSection();
       case "storage":
         return this.storageSection();
+      case "security":
+        return this.securitySection();
     }
   }
 
@@ -749,7 +873,8 @@ export class SettingsDialog extends LitElement {
       return nothing;
     }
     const t = (key: string) => this.lc.t(key);
-    const current = SECTIONS.find((section) => section.id === this.section) ?? SECTIONS[0];
+    const current =
+      SECTIONS.find((section) => section.id === this.section) ?? SECTIONS[0];
 
     return html`
       <div
@@ -771,7 +896,9 @@ export class SettingsDialog extends LitElement {
               (section) => html`
                 <button
                   type="button"
-                  class="settings-nav-item ${section.id === current.id ? "is-on" : ""}"
+                  class="settings-nav-item ${section.id === current.id
+                    ? "is-on"
+                    : ""}"
                   aria-current=${section.id === current.id ? "page" : "false"}
                   @click=${() => (this.section = section.id)}
                 >

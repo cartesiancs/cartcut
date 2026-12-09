@@ -874,6 +874,38 @@ pipeline per item against every built-in) and
 `npx jiti tests/e2e/cloud/renderThumbnails.ts` (compiles and judges each item
 in a hidden instance and writes its `thumbnail.webp`).
 
+## Lockdown Mode
+
+Settings ▸ Security. While it is on the desktop app makes no connection off
+this machine (loopback is allowed), runs no extension, offers no cloud content
+and keeps the MCP bridge and the self-hosted server down. Four rules carry it:
+
+- **Main owns the flag** (`electron/lib/lockdown.ts`). It changes through
+  `lockdown:set`, from the editor window only, and `ipcStore` refuses the key
+  (`lockdownPolicy.ts#isProtectedStoreKey`), or the file and every gate in
+  memory would disagree until the next launch.
+- **Every path that leaves the machine checks `isLockdown()` where it starts.**
+  The session backstop (`lockdownNetwork.ts`, one `onBeforeRequest` per
+  session, so nothing else may register one) sees windows, `net.fetch` and
+  electron-updater, and is not the gate. It cannot see axios (OpenAI, the
+  speech server), the extension host (a Node process: `forkHost` refuses
+  instead) or the speech sidecar, which downloads a missing model from Apple
+  (`transcribe.ts#assertSpeechModelInstalled` refuses first). A new outbound
+  path needs its own check. Refusing requests does not close a pooled
+  keep-alive socket (measured with `lsof`), so turning the mode on also calls
+  every session's `closeAllConnections`.
+- **It never writes a preference.** `cloud_api_enabled`, `ext_disabled` and
+  `mcp_autostart` stay as the user left them; the mode is an effective value
+  on top (`cloudActive`, `listExtensions().enabled`), so turning it off brings
+  back what was there.
+- **Turning it on or off is `lockdownSession.ts`**, a queued sequence over
+  ports: the flag moves first, and one failed step never stops the rest. The
+  extension host gets its own `suspended` state (`session.ts`), which nothing
+  but `resume` leaves; `stopExtensionHost` is quit-only.
+
+The web build has no bridge for it and shows the row disabled: a page served
+over the network cannot promise to make no connection.
+
 ## Testing
 
 Vitest, suites co-located with sources. `features/timeline/` and

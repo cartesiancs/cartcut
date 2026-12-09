@@ -2,7 +2,7 @@ import { LitElement, html, nothing, type TemplateResult } from "lit";
 import { customElement, state } from "lit/decorators.js";
 
 import { contributionStore, type ContributedCommand } from "../../features/extension/contributions";
-import { hostNotice, hostStateStore } from "../../features/extension/hostState";
+import { hostNotice, hostStateStore, isHostLockedDown } from "../../features/extension/hostState";
 import { runContributedCommand } from "../../features/extension/bridge";
 import {
   listingStatus,
@@ -34,7 +34,14 @@ type LogLine = { at: number; level: string; text: string };
 @customElement("control-ui-extension")
 export class ControlExtension extends LitElement {
   createRenderRoot() {
-    hostStateStore.subscribe(() => this.requestUpdate());
+    hostStateStore.subscribe((state, previous) => {
+      // Lockdown Mode changes what main lists as enabled without any
+      // extension reporting anything, so the list is read again on the edge.
+      if (isHostLockedDown(state) !== isHostLockedDown(previous)) {
+        void this.refresh();
+      }
+      this.requestUpdate();
+    });
     contributionStore.subscribe(() => this.requestUpdate());
     return this;
   }
@@ -225,6 +232,7 @@ export class ControlExtension extends LitElement {
   // -------------------------------------------------------------------- bar
 
   private bar(): TemplateResult {
+    const locked = isHostLockedDown(hostStateStore.getState());
     return html`<div class="browse-bar is-floating">
       <label class="browse-field">
         <span class="material-symbols-outlined browse-field-icon">search</span>
@@ -244,7 +252,7 @@ export class ControlExtension extends LitElement {
         class="browse-btn"
         title="Install from file"
         aria-label="Install from file"
-        ?disabled=${this.busy}
+        ?disabled=${this.busy || locked}
         @click=${this.handleInstall}
       >
         <span class="material-symbols-outlined">upload</span>
@@ -254,7 +262,7 @@ export class ControlExtension extends LitElement {
         class="browse-btn"
         title="Load unpacked"
         aria-label="Load unpacked"
-        ?disabled=${this.busy}
+        ?disabled=${this.busy || locked}
         @click=${this.handleLoadUnpacked}
       >
         <span class="material-symbols-outlined">folder_code</span>
@@ -268,7 +276,7 @@ export class ControlExtension extends LitElement {
       return nothing;
     }
     return html`<div class="browse-alert ext-alert" role="status">
-      <span class="material-symbols-outlined">warning</span>
+      <span class="material-symbols-outlined">${notice.icon ?? "warning"}</span>
       <div class="ext-alert-text">
         <b>${notice.label}</b>
         ${notice.detail == null
@@ -318,7 +326,7 @@ export class ControlExtension extends LitElement {
           aria-checked=${listing.enabled ? "true" : "false"}
           title=${listing.enabled ? "On" : "Off"}
           aria-label=${listing.displayName}
-          ?disabled=${this.busy}
+          ?disabled=${this.busy || isHostLockedDown(hostStateStore.getState())}
           @click=${() => this.toggleEnabled(listing)}
         ></button>
       </div>
@@ -548,7 +556,7 @@ export class ControlExtension extends LitElement {
                   ${iconButton({
                     icon: "restart_alt",
                     title: "Restart extensions",
-                    disabled: this.busy,
+                    disabled: this.busy || isHostLockedDown(hostStateStore.getState()),
                     onClick: this.handleRestart,
                   })}
                 </span>

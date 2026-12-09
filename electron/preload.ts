@@ -100,6 +100,14 @@ const request = {
     remove: (id) => ipcRenderer.invoke("template:remove", id),
   },
   /**
+   * Lockdown Mode (Settings ▸ Security). `set(on)` resolves with `{ on }`
+   * once main has finished turning everything off or back on.
+   */
+  lockdown: {
+    get: () => ipcRenderer.invoke("lockdown:get"),
+    set: (on) => ipcRenderer.invoke("lockdown:set", on),
+  },
+  /**
    * Cloud content: the catalog and downloads, behind main's gate.
    *
    * Items are named by kind and id only. `download(kind, id, jobId)` resolves

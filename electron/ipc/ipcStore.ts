@@ -1,8 +1,15 @@
 import Store from "electron-store";
+import { isProtectedStoreKey } from "../lib/lockdownPolicy";
 const store = new Store();
 
 export const ipcStore = {
+  // Lockdown Mode's flag has its own IPC, so main changes it and acts on it in
+  // one step; written through here, the file and every gate in memory would
+  // disagree until the next launch.
   set: async (event, key, value) => {
+    if (isProtectedStoreKey(key)) {
+      return { status: 0 };
+    }
     store.set(key, value);
     return { status: 1 };
   },
@@ -16,6 +23,9 @@ export const ipcStore = {
   },
 
   delete: async (event, key) => {
+    if (isProtectedStoreKey(key)) {
+      return { status: 0 };
+    }
     store.delete(key);
     return { status: 1 };
   },

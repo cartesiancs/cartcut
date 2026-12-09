@@ -1,7 +1,7 @@
 import { Menu, app, ipcMain } from "electron";
 import { renderMain } from "./lib/render.js";
 import { window } from "./lib/window.js";
-import { installUpdater, isQuittingForUpdate } from "./lib/autoUpdater.js";
+import { checkForUpdatesOnce, installUpdater, isQuittingForUpdate } from "./lib/autoUpdater.js";
 
 import config from "./config.json";
 
@@ -24,8 +24,10 @@ import {
   reloadExtensionHost,
   setExtensionDialogParent,
   setExtensionViewPoster,
+  resumeExtensionHost,
   startExtensionHost,
   stopExtensionHost,
+  suspendExtensionHost,
 } from "./extension/host.js";
 import { installExtensionProtocol, registerExtensionScheme, setExtensionDirResolver } from "./extension/scheme.js";
 import { denyWebviewsElsewhere, guardWebviews, onWebviewAttached, setWebviewExtensionIds } from "./extension/webviewGuard.js";
@@ -55,6 +57,16 @@ import { ipcReverse } from "./ipc/ipcReverse.js";
 import { ipcTranscribe } from "./ipc/ipcTranscribe.js";
 import { ipcTts } from "./ipc/ipcTts.js";
 import { ipcCloud } from "./ipc/ipcCloud.js";
+import { ipcLockdown, setLockdownSession } from "./ipc/ipcLockdown.js";
+import { isLockdown, writeLockdownFlag } from "./lib/lockdown.js";
+import { createLockdownSession } from "./lib/lockdownSession.js";
+import {
+  closeAllConnections,
+  installNetworkBackstop,
+  setSpellcheckDownloads,
+} from "./lib/lockdownNetwork.js";
+import { resetCloudSession } from "./lib/cloud/cloudSession.js";
+import { stopSelfHostedServer } from "./ipc/ipcSelfhosted.js";
 import { ipcStorage } from "./ipc/ipcStorage.js";
 import { ipcAnalyze } from "./ipc/ipcAnalyze.js";
 import { runServer } from "./webServer.js";
@@ -63,7 +75,7 @@ import { ipcAi } from "./ipc/ipcAi.js";
 import { attachBridge } from "./mcp/bridge.js";
 import { initAutosave, onAutosaveChange, setMenuOpen } from "./lib/autosave.js";
 import { installMenu } from "./lib/menu.js";
-import { startMcpServer, stopMcpServer } from "./mcp/server.js";
+import { isMcpRunning, startMcpServer, stopMcpServer } from "./mcp/server.js";
 import { hotReloadEnabled, watchRendererBundle } from "./lib/devReload.js";
 import { createThrottlingHold } from "./lib/throttlingHold.js";
 import {
@@ -276,6 +288,15 @@ ipcMain.handle("template:remove", (_event, id: string) =>
   templateLib.remove(id),
 );
 
+// Lockdown Mode (`lib/lockdown.ts`). Only the editor window may change it,
+// the rule `editor:setUiScale` keeps; any other page is answered the flag.
+ipcMain.handle("lockdown:get", ipcLockdown.get);
+ipcMain.handle("lockdown:set", (event, on: unknown) =>
+  mainWindow != null && event.sender === mainWindow.webContents
+    ? ipcLockdown.set(event, on)
+    : ipcLockdown.get(),
+);
+
 // Cloud content. Every handler that would touch the network checks the setting
 // and `net.isOnline()` first and answers without a request when either says
 // no. The renderer names items by kind and id; main owns every URL and path.
@@ -403,6 +424,38 @@ if (!gotTheLock) {
   registerExtensionScheme();
 
   app.whenReady().then(() => {
+    // Before any window or request exists, so nothing loads unguarded
+    // (`lockdownNetwork.ts`). The listener reads the flag per request, so it
+    // goes on whether or not Lockdown Mode is on.
+    installNetworkBackstop();
+    setLockdownSession(
+      createLockdownSession({
+        readFlag: isLockdown,
+        writeFlag: writeLockdownFlag,
+        isMcpRunning,
+        mcpAutostart: () => store.get("mcp_autostart") !== false,
+        stopMcp: () => stopMcpServer(),
+        startMcp: async () => {
+          const result = await startMcpServer();
+          if (!result.ok) {
+            log.warn("[mcp] could not start:", result.error);
+          }
+        },
+        suspendExtensions: suspendExtensionHost,
+        resumeExtensions: resumeExtensionHost,
+        resetCloud: resetCloudSession,
+        closeConnections: closeAllConnections,
+        stopSelfHost: stopSelfHostedServer,
+        setSpellcheckDownloads,
+        checkForUpdatesOnce,
+        rebuildMenu: () => {
+          scheduleMenuRebuild();
+          watchMenuOpen();
+        },
+        warn: (message, error) => log.warn(message, error),
+      }),
+    );
+
     // The editor loads hidden behind the splash and is revealed when it
     // closes, so the first thing on screen is the splash image and not a
     // half-painted editor.
@@ -512,7 +565,9 @@ if (!gotTheLock) {
     // switch something on. It listens on loopback and requires a bearer token
     // (`electron/mcp/server.ts`), and a failure to bind is not fatal — the
     // settings dialog reports it.
-    if (store.get("mcp_autostart") !== false) {
+    // Not under Lockdown Mode, which keeps the bridge down
+    // (`lockdownSession.ts` starts it when the mode goes off).
+    if (store.get("mcp_autostart") !== false && !isLockdown()) {
       startMcpServer().then((result) => {
         if (!result.ok) {
           log.warn("[mcp] could not start:", result.error);

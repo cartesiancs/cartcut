@@ -21,6 +21,7 @@ import * as fsp from "fs/promises";
 import path from "path";
 
 import config from "../../config.json";
+import { isLockdown } from "../lockdown";
 import { netFetch } from "../netFetch";
 import {
   gifWordsOf,
@@ -107,6 +108,15 @@ export function cloudEnabled(): boolean {
 }
 
 /**
+ * Whether requests may go out: the user's switch, unless Lockdown Mode is on.
+ * The mode never writes the switch, so turning it off brings back whatever
+ * the user had chosen.
+ */
+export function cloudActive(): boolean {
+  return cloudEnabled() && !isLockdown();
+}
+
+/**
  * A server address the app can append `/v1/...` to: http(s), no trailing
  * slash, and no credentials, query or fragment, any of which would either
  * corrupt every path built on it or send a password with every request.
@@ -156,7 +166,7 @@ export function cloudBaseUrl(): string | null {
 type Gate = { ok: true; base: string } | { ok: false; status: Exclude<CloudStatus, "ok"> };
 
 function gate(): Gate {
-  if (!cloudEnabled()) {
+  if (!cloudActive()) {
     return { ok: false, status: "disabled" };
   }
   if (!net.isOnline()) {
@@ -480,6 +490,15 @@ export function setCloudUrl(raw: unknown): { ok: boolean } {
   }
   resetSession();
   return { ok: true };
+}
+
+/**
+ * Stop every catalog request and download in flight and forget every catalog.
+ * Exported for Lockdown Mode, which closes the gate without touching the
+ * switch.
+ */
+export function resetCloudSession(): void {
+  resetSession();
 }
 
 function resetSession(): void {
